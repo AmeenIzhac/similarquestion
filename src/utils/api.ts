@@ -1,4 +1,11 @@
 import type { LevelFilter, CalculatorFilter, Qualification, Board } from '../types/index';
+import { searchBackup, type SearchHit } from './backupSearch';
+
+interface SearchResults {
+  hits?: SearchHit[];
+  // Pinecone turned the search away and the backup search didn't work either.
+  refused?: boolean;
+}
 
 export const searchPinecone = async (
   query: string,
@@ -7,7 +14,36 @@ export const searchPinecone = async (
   calculatorFilter: CalculatorFilter = 'all',
   qualification: Qualification = 'gcse',
   board: Board = 'all'
-) => {
+): Promise<SearchResults> => {
+  // Build filter object
+  const filter: Record<string, unknown> = {};
+
+  if (levelFilter !== 'all') {
+    filter.level = levelFilter;
+  }
+
+  // Every record carries exam_board ('edexcel' | 'aqa' | 'ocr').
+  if (board !== 'all') {
+    filter.exam_board = board;
+  }
+
+  if (qualification === 'gcse' && calculatorFilter !== 'all') {
+    // Edexcel/AQA GCSE: paper 1 is non-calculator, papers 2-3 calculator.
+    // OCR (J560): papers 2 and 5 are non-calculator, the rest calculator.
+    const wantCalc = calculatorFilter === 'calculator';
+    if (board === 'ocr') {
+      filter.paper_number = wantCalc ? { $in: ['1', '3', '4', '6'] } : { $in: ['2', '5'] };
+    } else if (board === 'all') {
+      filter.$or = [
+        { exam_board: { $in: ['edexcel', 'aqa'] }, paper_number: wantCalc ? { $in: ['2', '3'] } : '1' },
+        { exam_board: 'ocr', paper_number: wantCalc ? { $in: ['1', '3', '4', '6'] } : { $in: ['2', '5'] } },
+      ];
+    } else {
+      filter.paper_number = wantCalc ? { $in: ['2', '3'] } : '1';
+    }
+  }
+
+  let refused = false;
   try {
     const pineconeApiKey = import.meta.env.VITE_PINECONE_API_KEY;
     const indexHost = qualification === 'alevel'
@@ -21,43 +57,8 @@ export const searchPinecone = async (
         ? (import.meta.env.VITE_PINECONE_NAMESPACE_IGCSE || '__default__')
         : (import.meta.env.VITE_PINECONE_NAMESPACE || 'example-namespace');
     
-    if (!pineconeApiKey) {
-      console.error('Pinecone API key not configured');
-      return null;
-    }
-
-    if (!indexHost) {
-      console.error(`Pinecone index host not configured`);
-      return null;
-    }
-
-    // Build filter object
-    let filter: Record<string, unknown> = {};
-    
-    if (levelFilter !== 'all') {
-      filter.level = levelFilter;
-    }
-    
-    // Every record carries exam_board ('edexcel' | 'aqa' | 'ocr').
-    if (board !== 'all') {
-      filter.exam_board = board;
-    }
-
-    if (qualification === 'gcse' && calculatorFilter !== 'all') {
-      // Edexcel/AQA GCSE: paper 1 is non-calculator, papers 2-3 calculator.
-      // OCR (J560): papers 2 and 5 are non-calculator, the rest calculator.
-      const wantCalc = calculatorFilter === 'calculator';
-      if (board === 'ocr') {
-        filter.paper_number = wantCalc ? { $in: ['1', '3', '4', '6'] } : { $in: ['2', '5'] };
-      } else if (board === 'all') {
-        filter.$or = [
-          { exam_board: { $in: ['edexcel', 'aqa'] }, paper_number: wantCalc ? { $in: ['2', '3'] } : '1' },
-          { exam_board: 'ocr', paper_number: wantCalc ? { $in: ['1', '3', '4', '6'] } : { $in: ['2', '5'] } },
-        ];
-      } else {
-        filter.paper_number = wantCalc ? { $in: ['2', '3'] } : '1';
-      }
-    }
+    if (!pineconeApiKey) throw new Error('Pinecone API key not configured');
+    if (!indexHost) throw new Error('Pinecone index host not configured');
 
     // If no filters applied, set to undefined
     const finalFilter = Object.keys(filter).length === 0 ? undefined : filter;
@@ -81,38 +82,22 @@ export const searchPinecone = async (
     });
 
     if (!response.ok) {
+      // 429: the plan's monthly limit is used up. Every search is refused until it resets.
+      refused = response.status === 429 || response.status >= 500;
       throw new Error(`Pinecone API error: ${response.status}`);
     }
 
     const data = await response.json();
-    
-    return data;
+    return { hits: data.result.hits };
   } catch (error) {
-    console.error('Error searching Pinecone:', error);
-    return null;
+    console.error('Error searching Pinecone, using the backup search:', error);
   }
-};
 
-// Pinecone refuses every search (429) once the plan's monthly reading limit is
-// used up. Asking for a record by its id shows that without embedding any text.
-export const isSearchDown = async (): Promise<boolean> => {
   try {
-    const response = await fetch(`https://${import.meta.env.VITE_PINECONE_INDEX_HOST}/query`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Api-Key': import.meta.env.VITE_PINECONE_API_KEY,
-        'X-Pinecone-API-Version': 'unstable',
-      },
-      body: JSON.stringify({
-        namespace: import.meta.env.VITE_PINECONE_NAMESPACE || 'example-namespace',
-        id: 'is-search-up',
-        topK: 1
-      })
-    });
-    return response.status === 429 || response.status >= 500;
-  } catch {
-    return false; // no connection: that's on the visitor's side
+    return { hits: await searchBackup(query, topK, qualification, filter) };
+  } catch (error) {
+    console.error('Error in the backup search:', error);
+    return { refused };
   }
 };
 
