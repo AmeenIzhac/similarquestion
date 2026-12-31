@@ -6,9 +6,12 @@ const QUALIFICATION_LABEL: Record<Qualification, string> = {
   alevel: 'A-Level',
 };
 
+// "aqa:2022-june-f-1-q5.png" -> "2022-june-f-1-q5.png"
+const withoutBoard = (labelId: string): string => labelId.replace(/^[a-z]+:/, '');
+
 export const formatLabelId = (labelId: string | undefined, qualification?: Qualification, board?: ExamBoard): string => {
   if (!labelId) return '';
-  const cleaned = labelId.replace(/\.png$/i, '');
+  const cleaned = withoutBoard(labelId).replace(/\.png$/i, '');
   const parts = cleaned.split('-');
   // Right-anchored: <date tokens...>-<level>-<paper>-q<N>. The date can be one
   // token ('specimen') or several ('2015-sample1', '2017-june').
@@ -44,6 +47,6 @@ export const formatLabelId = (labelId: string | undefined, qualification?: Quali
 
 export const getDocumentBaseFromLabel = (labelId: string | undefined): string | null => {
   if (!labelId) return null;
-  const withoutExtension = labelId.replace(/\.[^/.]+$/, '');
+  const withoutExtension = withoutBoard(labelId).replace(/\.[^/.]+$/, '');
   return withoutExtension.replace(/-q\d+$/i, '');
 };

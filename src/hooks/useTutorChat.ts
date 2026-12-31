@@ -185,7 +185,8 @@ export function useTutorChat(
 
   const handleQuickAction = useCallback(async (action: 'hint' | 'walk' | 'solution') => {
     const pre = await loadPregeneratedResponses();
-    const data = pre[questionId];
+    // The prepared responses are Edexcel GCSE only, keyed by plain filename.
+    const data = questionId.startsWith('edexcel:') ? pre[questionId.slice('edexcel:'.length)] : undefined;
 
     if (action === 'hint') {
       const userMessage = 'Can you give me a hint to get started?';

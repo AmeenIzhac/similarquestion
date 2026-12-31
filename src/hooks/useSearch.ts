@@ -59,9 +59,9 @@ export function useSearch({ levelFilter, calculatorFilter, numMatches, qualifica
 
       if (pineconeResults && pineconeResults.result && pineconeResults.result.hits) {
         const matches: Match[] = pineconeResults.result.hits.map((hit: { _id: string; fields?: { text?: string; exam_board?: string; file?: string }; _score: number }) => ({
-          // IGCSE records use a board-prefixed _id (the boards share paper
-          // filenames); `file` carries the plain R2 filename the asset URLs need.
-          labelId: hit.fields?.file || hit._id,
+          // The boards share paper filenames, so the label carries the board:
+          // "aqa:2022-june-f-1-q5.png". `file` is the plain R2 filename.
+          labelId: `${hit.fields?.exam_board || 'edexcel'}:${hit.fields?.file || hit._id}`,
           text: hit.fields?.text || 'No text found',
           similarity: hit._score,
           board: (hit.fields?.exam_board as Match['board']) || 'edexcel'
@@ -106,9 +106,9 @@ export function useSearch({ levelFilter, calculatorFilter, numMatches, qualifica
 
       if (pineconeResults && pineconeResults.result && pineconeResults.result.hits) {
         const matches: Match[] = pineconeResults.result.hits.map((hit: { _id: string; fields?: { text?: string; exam_board?: string; file?: string }; _score: number }) => ({
-          // IGCSE records use a board-prefixed _id (the boards share paper
-          // filenames); `file` carries the plain R2 filename the asset URLs need.
-          labelId: hit.fields?.file || hit._id,
+          // The boards share paper filenames, so the label carries the board:
+          // "aqa:2022-june-f-1-q5.png". `file` is the plain R2 filename.
+          labelId: `${hit.fields?.exam_board || 'edexcel'}:${hit.fields?.file || hit._id}`,
           text: hit.fields?.text || 'No text found',
           similarity: hit._score,
           board: (hit.fields?.exam_board as Match['board']) || 'edexcel'

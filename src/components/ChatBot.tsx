@@ -278,7 +278,8 @@ Format your response clearly.`;
         }
 
         const pregenerated = await loadPregeneratedResponses();
-        const data = pregenerated[questionId];
+        // The prepared responses are Edexcel GCSE only, keyed by plain filename.
+        const data = questionId.startsWith('edexcel:') ? pregenerated[questionId.slice('edexcel:'.length)] : undefined;
 
         if (data) {
             // Use pregenerated response

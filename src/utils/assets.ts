@@ -10,6 +10,9 @@ export function assetUrl(
   filename: string,
   board: ExamBoard = 'edexcel'
 ): string {
-  const cleanName = filename.replace(/^\/+/, '');
-  return `${base}/${board}-${qualification}-maths-${kind}/${cleanName}`;
+  // Question labels carry their board ("aqa:2022-june-f-1-q5.png"), because the
+  // boards share file names. That board wins over the argument.
+  const [, labelBoard, name] = filename.match(/^(?:([a-z]+):)?(.*)$/) as RegExpMatchArray;
+  const cleanName = name.replace(/^\/+/, '');
+  return `${base}/${labelBoard ?? board}-${qualification}-maths-${kind}/${cleanName}`;
 }
