@@ -2,6 +2,10 @@ import type { Qualification, ExamBoard } from '../types/index';
 
 const base = import.meta.env.VITE_R2_PUBLIC_URL?.replace(/\/+$/, '') ?? '';
 
+// Storage sends no cache rules, so a browser may keep showing its old copy of a
+// file for weeks. Raise this whenever files that already exist get replaced.
+const FILES_VERSION = 2;
+
 export type AssetKind = 'papers' | 'markschemes' | 'questions' | 'answers';
 
 export function assetUrl(
@@ -14,5 +18,5 @@ export function assetUrl(
   // boards share file names. That board wins over the argument.
   const [, labelBoard, name] = filename.match(/^(?:([a-z]+):)?(.*)$/) as RegExpMatchArray;
   const cleanName = name.replace(/^\/+/, '');
-  return `${base}/${labelBoard ?? board}-${qualification}-maths-${kind}/${cleanName}`;
+  return `${base}/${labelBoard ?? board}-${qualification}-maths-${kind}/${cleanName}?v=${FILES_VERSION}`;
 }
