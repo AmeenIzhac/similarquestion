@@ -93,6 +93,29 @@ export const searchPinecone = async (
   }
 };
 
+// Pinecone refuses every search (429) once the plan's monthly reading limit is
+// used up. Asking for a record by its id shows that without embedding any text.
+export const isSearchDown = async (): Promise<boolean> => {
+  try {
+    const response = await fetch(`https://${import.meta.env.VITE_PINECONE_INDEX_HOST}/query`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Api-Key': import.meta.env.VITE_PINECONE_API_KEY,
+        'X-Pinecone-API-Version': 'unstable',
+      },
+      body: JSON.stringify({
+        namespace: import.meta.env.VITE_PINECONE_NAMESPACE || 'example-namespace',
+        id: 'is-search-up',
+        topK: 1
+      })
+    });
+    return response.status === 429 || response.status >= 500;
+  } catch {
+    return false; // no connection: that's on the visitor's side
+  }
+};
+
 export const convertFileToBase64 = (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

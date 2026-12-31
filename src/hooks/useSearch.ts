@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Mistral } from '@mistralai/mistralai';
-import { searchPinecone, convertFileToBase64 } from '../utils/api';
+import { searchPinecone, isSearchDown, convertFileToBase64 } from '../utils/api';
 import type { Match, LevelFilter, CalculatorFilter, Qualification, Board } from '../types/index';
 
 interface UseSearchProps {
@@ -23,6 +23,11 @@ export function useSearch({ levelFilter, calculatorFilter, numMatches, qualifica
   const [topMatches, setTopMatches] = useState<Match[]>([]);
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
   const [hasStarted, setHasStarted] = useState(false);
+  const [searchDown, setSearchDown] = useState(false);
+
+  useEffect(() => {
+    isSearchDown().then(setSearchDown);
+  }, []);
 
   useEffect(() => {
     const mistralApiKey = import.meta.env.VITE_MISTRAL_API_KEY;
@@ -68,7 +73,9 @@ export function useSearch({ levelFilter, calculatorFilter, numMatches, qualifica
         }));
         setTopMatches(matches);
         setCurrentMatchIndex(0);
+        setSearchDown(false);
       } else {
+        setSearchDown(await isSearchDown());
         setTopMatches([ERROR_MATCH]);
         setCurrentMatchIndex(0);
       }
@@ -135,6 +142,7 @@ export function useSearch({ levelFilter, calculatorFilter, numMatches, qualifica
     currentMatchIndex,
     hasStarted,
     setHasStarted,
+    searchDown,
     nextMatch,
     prevMatch,
     searchByText,

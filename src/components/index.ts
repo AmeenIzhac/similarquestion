@@ -3,6 +3,7 @@ export { SearchBar } from './SearchBar';
 export { BoardSelector } from './BoardSelector';
 export { FilterModal } from './FilterModal';
 export { LoadingOverlay } from './LoadingOverlay';
+export { MaintenanceNotice } from './MaintenanceNotice';
 export { QuestionViewer } from './QuestionViewer';
 export { WorksheetPanel } from './WorksheetPanel';
 export { FeedbackForm } from './FeedbackForm';

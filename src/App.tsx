@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { Sidebar, SearchBar, BoardSelector, FilterModal, LoadingOverlay, QuestionViewer, TutorDock } from './components';
+import { Sidebar, SearchBar, BoardSelector, FilterModal, LoadingOverlay, MaintenanceNotice, QuestionViewer, TutorDock } from './components';
 import { PhotoCapture } from './components/PhotoCapture';
 import { useAnnotations } from './hooks/useAnnotations';
 import { useSearch } from './hooks/useSearch';
@@ -73,6 +73,7 @@ function App() {
     currentMatchIndex,
     hasStarted,
     setHasStarted,
+    searchDown,
     nextMatch,
     prevMatch,
     searchByText
@@ -509,6 +510,11 @@ function App() {
               position: 'relative',
               zIndex: 1,
             }}>
+              {searchDown && (
+                <div style={{ marginBottom: '24px' }}>
+                  <MaintenanceNotice />
+                </div>
+              )}
               <div style={{ textAlign: 'center', marginBottom: '32px' }}>
                 <h1 style={{
                   margin: '0 0 10px 0',
@@ -656,7 +662,7 @@ function App() {
               fontSize: '15px',
             }}
           >
-            {currentMatch.text}
+            {searchDown ? <MaintenanceNotice /> : currentMatch.text}
           </div>
         )}
 
