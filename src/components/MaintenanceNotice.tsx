@@ -23,7 +23,7 @@ export function MaintenanceNotice() {
       }}
     >
       <Wrench size={17} style={{ flexShrink: 0 }} aria-hidden />
-      <span>We're doing some maintenance, so search is off for now. It will be back soon.</span>
+      <span>We're doing some maintenance, so search is off for now. Back soon, insha'Allah.</span>
     </div>
   );
 }
