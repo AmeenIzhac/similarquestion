@@ -4,6 +4,7 @@ export { BoardSelector } from './BoardSelector';
 export { FilterModal } from './FilterModal';
 export { LoadingOverlay } from './LoadingOverlay';
 export { MaintenanceNotice } from './MaintenanceNotice';
+export { NewPapersNotice } from './NewPapersNotice';
 export { QuestionViewer } from './QuestionViewer';
 export { WorksheetPanel } from './WorksheetPanel';
 export { FeedbackForm } from './FeedbackForm';

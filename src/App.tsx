@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { Sidebar, SearchBar, BoardSelector, FilterModal, LoadingOverlay, MaintenanceNotice, QuestionViewer, TutorDock } from './components';
+import { Sidebar, SearchBar, BoardSelector, FilterModal, LoadingOverlay, MaintenanceNotice, NewPapersNotice, QuestionViewer, TutorDock } from './components';
 import { PhotoCapture } from './components/PhotoCapture';
 import { useAnnotations } from './hooks/useAnnotations';
 import { useSearch } from './hooks/useSearch';
@@ -512,6 +512,7 @@ function App() {
                   <MaintenanceNotice />
                 </div>
               )}
+              <NewPapersNotice />
               <div style={{ textAlign: 'center', marginBottom: '32px' }}>
                 <h1 style={{
                   margin: '0 0 10px 0',
@@ -597,7 +598,7 @@ function App() {
               zIndex: 1,
               fontWeight: 500,
             }}>
-              Similar Question 2026
+              Similar Question {new Date().getFullYear()}
             </div>
           </div>
         )}
