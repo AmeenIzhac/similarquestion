@@ -4,7 +4,7 @@ const base = import.meta.env.VITE_R2_PUBLIC_URL?.replace(/\/+$/, '') ?? '';
 
 // Storage sends no cache rules, so a browser may keep showing its old copy of a
 // file for weeks. Raise this whenever files that already exist get replaced.
-const FILES_VERSION = 4;
+const FILES_VERSION = 5;
 
 export type AssetKind = 'papers' | 'markschemes' | 'questions' | 'answers';
 
