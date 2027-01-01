@@ -10,6 +10,8 @@ export default defineConfig({
   server: {
     allowedHosts: true,
     proxy: {
+      // The search function (api/search.ts) only runs on Vercel, so `npm run dev` asks the live one.
+      '/api/search': { target: 'https://similarquestion.com', changeOrigin: true },
       '/api/openai': {
         target: 'https://api.openai.com',
         changeOrigin: true,

@@ -1,6 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { Mistral } from '@mistralai/mistralai';
-import { searchPinecone, convertFileToBase64 } from '../utils/api';
+import { searchPinecone } from '../utils/api';
 import type { Match, LevelFilter, CalculatorFilter, Qualification, Board } from '../types/index';
 
 interface UseSearchProps {
@@ -24,19 +23,11 @@ const NOTHING_FOUND: Match = {
 };
 
 export function useSearch({ levelFilter, calculatorFilter, numMatches, qualification, board }: UseSearchProps) {
-  const [client, setClient] = useState<Mistral | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [topMatches, setTopMatches] = useState<Match[]>([]);
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
   const [hasStarted, setHasStarted] = useState(false);
   const [searchDown, setSearchDown] = useState(false);
-
-  useEffect(() => {
-    const mistralApiKey = import.meta.env.VITE_MISTRAL_API_KEY;
-    if (mistralApiKey) {
-      setClient(new Mistral({ apiKey: mistralApiKey }));
-    }
-  }, []);
 
   useEffect(() => {
     setTopMatches([]);
@@ -87,37 +78,6 @@ export function useSearch({ levelFilter, calculatorFilter, numMatches, qualifica
     }
   }, [findMatches]);
 
-  const processImageWithOCR = useCallback(async (file: File) => {
-    if (!client) {
-      console.error('Mistral client not initialized');
-      return;
-    }
-
-    setIsProcessing(true);
-    try {
-      const base64Image = await convertFileToBase64(file);
-      
-      const ocrResponse = await client.ocr.process({
-        model: "mistral-ocr-latest",
-        document: {
-          type: "image_url",
-          imageUrl: "data:image/jpeg;base64," + base64Image
-        },
-        includeImageBase64: true
-      });
-      
-      const extractedText = ocrResponse.pages?.[0]?.markdown || 'No text found';
-      
-      await findMatches(extractedText);
-    } catch (error) {
-      console.error("Error processing OCR:", error);
-      setTopMatches([ERROR_MATCH]);
-      setCurrentMatchIndex(0);
-    } finally {
-      setIsProcessing(false);
-    }
-  }, [client, findMatches]);
-
   return {
     isProcessing,
     topMatches,
@@ -128,7 +88,6 @@ export function useSearch({ levelFilter, calculatorFilter, numMatches, qualifica
     searchDown,
     nextMatch,
     prevMatch,
-    searchByText,
-    processImageWithOCR
+    searchByText
   };
 }
