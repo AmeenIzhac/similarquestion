@@ -7,351 +7,259 @@ interface UseAnnotationsProps {
   showMarkscheme: boolean;
 }
 
+type Target = 'question' | 'markscheme';
+type Point = { x: number; y: number };
+type RedoEntry =
+  | { kind: 'path'; key: string; item: DrawingData['paths'][number] }
+  | { kind: 'text'; key: string; item: DrawingData['texts'][number] };
+
+const TARGETS: Target[] = ['question', 'markscheme'];
+const INK = '#ef4444';
+// Whoever writes with a pen rests the hand on the screen. For this long after the pen, touches are taken for that hand.
+const PALM_MS = 5_000;
+
+function drawPath(ctx: CanvasRenderingContext2D, points: Point[], color: string) {
+  const width = ctx.canvas.width;
+  ctx.beginPath();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.moveTo(points[0].x * width, points[0].y * width);
+  // Canvas skips lines without length, so a dot needs a hair's breadth.
+  if (points.length === 1) ctx.lineTo(points[0].x * width + 0.01, points[0].y * width);
+  points.forEach((point) => ctx.lineTo(point.x * width, point.y * width));
+  ctx.stroke();
+}
+
 export function useAnnotations({ currentLabelId, viewMode, showMarkscheme }: UseAnnotationsProps) {
   const [annotationMode, setAnnotationMode] = useState<AnnotationMode>('none');
-  const [questionDrawings, setQuestionDrawings] = useState<Map<string, DrawingData>>(new Map());
-  type RedoEntry =
-    | { kind: 'path'; key: string; item: { points: Array<{ x: number; y: number }>; color: string } }
-    | { kind: 'text'; key: string; item: { x: number; y: number; text: string; color: string } };
-  const redoStackRef = useRef<RedoEntry[]>([]);
-  const isDrawingRef = useRef(false);
-  const currentPathRef = useRef<Array<{ x: number; y: number }>>([]);
   const [textInputPos, setTextInputPos] = useState<TextInputPosition | null>(null);
   const [textInputValue, setTextInputValue] = useState('');
-  
+
+  // The ink of every question, in a ref because only the canvas shows it. Positions are measured in
+  // canvas widths, so ink keeps its place on the picture when the page gets wider or narrower.
+  const drawingsRef = useRef<Map<string, DrawingData>>(new Map());
+  const redoStackRef = useRef<RedoEntry[]>([]);
+  // The stroke being written. Only the pointer that began it can continue or end it.
+  const strokeRef = useRef<{ pointerId: number; target: Target; points: Point[] } | null>(null);
+  const lastPenRef = useRef(-Infinity);
+
   const questionCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const markschemeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const questionContainerRef = useRef<HTMLDivElement | null>(null);
   const markschemeContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Reset annotation mode when match changes
-  useEffect(() => {
-    setAnnotationMode('none');
-    setTextInputPos(null);
+  const redraw = useCallback((target: Target) => {
+    const canvas = (target === 'question' ? questionCanvasRef : markschemeCanvasRef).current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const data = drawingsRef.current.get(`${currentLabelId}-${target}`);
+    data?.paths.forEach((path) => drawPath(ctx, path.points, path.color));
+    data?.texts.forEach((t) => {
+      ctx.font = 'bold 24px Arial';
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, t.x * canvas.width, t.y * canvas.width);
+    });
+    if (strokeRef.current?.target === target) drawPath(ctx, strokeRef.current.points, INK);
   }, [currentLabelId]);
 
-  const redrawCanvas = useCallback((canvas: HTMLCanvasElement | null, labelId: string, target: 'question' | 'markscheme') => {
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    
-    const key = `${labelId}-${target}`;
-    const data = questionDrawings.get(key);
-    
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    
-    if (data) {
-      // Draw paths
-      data.paths.forEach(path => {
-        if (path.points.length < 2) return;
-        ctx.beginPath();
-        ctx.strokeStyle = path.color;
-        ctx.lineWidth = 3;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.moveTo(path.points[0].x, path.points[0].y);
-        path.points.forEach(point => ctx.lineTo(point.x, point.y));
-        ctx.stroke();
-      });
-      
-      // Draw texts
-      data.texts.forEach(t => {
-        ctx.font = 'bold 24px Arial';
-        ctx.fillStyle = t.color;
-        ctx.fillText(t.text, t.x, t.y);
-      });
-    }
-  }, [questionDrawings]);
-
-  const resizeCanvas = useCallback((canvas: HTMLCanvasElement | null, container: HTMLDivElement | null) => {
+  const fitCanvas = useCallback((target: Target) => {
+    const canvas = (target === 'question' ? questionCanvasRef : markschemeCanvasRef).current;
+    const container = (target === 'question' ? questionContainerRef : markschemeContainerRef).current;
     if (!canvas || !container) return;
-    
-    // Use the full scrollable height of the container (includes image + padding)
-    const containerWidth = container.clientWidth;
-    const containerScrollHeight = container.scrollHeight;
-    
-    // Set canvas internal resolution to match container's full scrollable area
-    canvas.width = containerWidth;
-    canvas.height = containerScrollHeight;
-    // Set CSS dimensions to match exactly
-    canvas.style.width = `${containerWidth}px`;
-    canvas.style.height = `${containerScrollHeight}px`;
-  }, []);
+
+    // The full scrollable area of the container (image + padding).
+    const width = container.clientWidth;
+    const height = container.scrollHeight;
+    // Setting the size wipes the canvas and makes a new one, so only when it really changed.
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+    }
+    redraw(target);
+  }, [redraw]);
 
   // Function to resize canvases - call this when images load
   const resizeCanvases = useCallback(() => {
     if (!currentLabelId || viewMode !== 'question') return;
-    resizeCanvas(questionCanvasRef.current, questionContainerRef.current);
-    redrawCanvas(questionCanvasRef.current, currentLabelId, 'question');
-    if (showMarkscheme) {
-      resizeCanvas(markschemeCanvasRef.current, markschemeContainerRef.current);
-      redrawCanvas(markschemeCanvasRef.current, currentLabelId, 'markscheme');
-    }
-  }, [currentLabelId, viewMode, showMarkscheme, resizeCanvas, redrawCanvas]);
+    fitCanvas('question');
+    if (showMarkscheme) fitCanvas('markscheme');
+  }, [currentLabelId, viewMode, showMarkscheme, fitCanvas]);
 
   useEffect(() => {
-    if (currentLabelId && viewMode === 'question') {
-      const setupCanvas = () => {
-        resizeCanvas(questionCanvasRef.current, questionContainerRef.current);
-        redrawCanvas(questionCanvasRef.current, currentLabelId, 'question');
-        if (showMarkscheme) {
-          resizeCanvas(markschemeCanvasRef.current, markschemeContainerRef.current);
-          redrawCanvas(markschemeCanvasRef.current, currentLabelId, 'markscheme');
-        }
-      };
-      setTimeout(setupCanvas, 100);
-      window.addEventListener('resize', setupCanvas);
-      return () => window.removeEventListener('resize', setupCanvas);
-    }
-  }, [currentLabelId, viewMode, showMarkscheme, resizeCanvas, redrawCanvas]);
+    resizeCanvases();
+    // Notices more than the window does: the tutor opening beside the question, for example.
+    const observer = new ResizeObserver(resizeCanvases);
+    [questionContainerRef, markschemeContainerRef].forEach(({ current }) => current && observer.observe(current));
+    return () => observer.disconnect();
+  }, [resizeCanvases]);
 
-  const getCanvasCoords = (e: React.MouseEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement) => {
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    return {
-      x: (e.clientX - rect.left) * scaleX,
-      y: (e.clientY - rect.top) * scaleY
-    };
+  // Reset annotation mode when match changes
+  useEffect(() => {
+    setAnnotationMode('none');
+    setTextInputPos(null);
+    strokeRef.current = null;
+  }, [currentLabelId]);
+
+  // React's own touch listeners can't keep the browser from using a touch itself. An iPad would take quick
+  // pencil strokes for handwriting input (Scribble), and they would never arrive here.
+  useEffect(() => {
+    if (annotationMode === 'none') return;
+    const canvases = [questionCanvasRef.current, markschemeCanvasRef.current];
+    const keep = (e: TouchEvent) => { if (e.cancelable) e.preventDefault(); };
+    canvases.forEach((canvas) => {
+      canvas?.addEventListener('touchstart', keep, { passive: false });
+      canvas?.addEventListener('touchmove', keep, { passive: false });
+    });
+    return () => canvases.forEach((canvas) => {
+      canvas?.removeEventListener('touchstart', keep);
+      canvas?.removeEventListener('touchmove', keep);
+    });
+  }, [annotationMode, currentLabelId, viewMode, showMarkscheme]);
+
+  const getPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.width };
   };
 
-  const getTouchCanvasCoords = (touch: React.Touch, canvas: HTMLCanvasElement) => {
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    return {
-      x: (touch.clientX - rect.left) * scaleX,
-      y: (touch.clientY - rect.top) * scaleY
-    };
-  };
+  // Eraser - remove the text or stroke at the given position
+  const eraseAt = useCallback((point: Point, target: Target) => {
+    const key = `${currentLabelId}-${target}`;
+    const data = drawingsRef.current.get(key);
+    const canvas = (target === 'question' ? questionCanvasRef : markschemeCanvasRef).current;
+    if (!data || !canvas) return;
+    const px = 1 / canvas.width;
+    const hitRadius = 15 * px;
 
-  const handleCanvasMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => {
-    if (!currentLabelId || annotationMode === 'none') return;
-    const canvas = target === 'question' ? questionCanvasRef.current : markschemeCanvasRef.current;
-    if (!canvas) return;
-    
-    const coords = getCanvasCoords(e, canvas);
-    
-    if (annotationMode === 'pen') {
-      isDrawingRef.current = true;
-      currentPathRef.current = [coords];
-    } else if (annotationMode === 'text') {
-      const rect = canvas.getBoundingClientRect();
-      const displayX = e.clientX - rect.left;
-      const displayY = e.clientY - rect.top;
-      setTextInputPos({ x: displayX, y: displayY, canvasX: coords.x, canvasY: coords.y, target });
+    const textIndex = data.texts.findIndex((t) =>
+      Math.abs(t.x - point.x) < 50 * px && Math.abs(t.y - point.y) < 20 * px
+    );
+    const pathIndex = textIndex !== -1 ? -1 : data.paths.findIndex((path) =>
+      path.points.some((p) => Math.hypot(p.x - point.x, p.y - point.y) < hitRadius)
+    );
+    if (textIndex === -1 && pathIndex === -1) return;
+    drawingsRef.current.set(key, {
+      texts: data.texts.filter((_, i) => i !== textIndex),
+      paths: data.paths.filter((_, i) => i !== pathIndex),
+    });
+    redraw(target);
+  }, [currentLabelId, redraw]);
+
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>, target: Target) => {
+    if (!currentLabelId || annotationMode === 'none' || e.button !== 0) return;
+    const isPen = e.pointerType === 'pen';
+    if (isPen) lastPenRef.current = e.timeStamp;
+    if (e.pointerType === 'touch' && e.timeStamp - lastPenRef.current < PALM_MS) return;
+    // Touching the canvas doesn't take the focus from the search box any more (see `keep`), so its keyboard would stay.
+    (document.activeElement as HTMLElement | null)?.blur();
+    const point = getPoint(e);
+
+    if (annotationMode === 'eraser') {
+      eraseAt(point, target);
+      return;
+    }
+    if (annotationMode === 'text') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      setTextInputPos({ x: e.clientX - rect.left, y: e.clientY - rect.top, canvasX: point.x, canvasY: point.y, target });
       setTextInputValue('');
-    }
-  }, [currentLabelId, annotationMode]);
-
-  const handleCanvasTouchStart = useCallback((e: React.TouchEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => {
-    if (!currentLabelId || annotationMode === 'none') return;
-    const canvas = target === 'question' ? questionCanvasRef.current : markschemeCanvasRef.current;
-    if (!canvas || e.touches.length === 0) return;
-
-    e.preventDefault();
-    const touch = e.touches[0];
-    const coords = getTouchCanvasCoords(touch, canvas);
-
-    if (annotationMode === 'pen') {
-      isDrawingRef.current = true;
-      currentPathRef.current = [coords];
-    } else if (annotationMode === 'text') {
-      const rect = canvas.getBoundingClientRect();
-      const displayX = touch.clientX - rect.left;
-      const displayY = touch.clientY - rect.top;
-      setTextInputPos({ x: displayX, y: displayY, canvasX: coords.x, canvasY: coords.y, target });
-      setTextInputValue('');
-    } else if (annotationMode === 'eraser') {
-      // Inline eraser logic for touch
-      const coords2 = getTouchCanvasCoords(touch, canvas);
-      const key = `${currentLabelId}-${target}`;
-      const hitRadius = 15;
-      setQuestionDrawings(prev => {
-        const data = prev.get(key);
-        if (!data) return prev;
-        const newMap = new Map(prev);
-        const textIndex = data.texts.findIndex(t =>
-          Math.abs(t.x - coords2.x) < 50 && Math.abs(t.y - coords2.y) < 20
-        );
-        if (textIndex !== -1) {
-          newMap.set(key, { ...data, texts: data.texts.filter((_, i) => i !== textIndex) });
-          return newMap;
-        }
-        const pathIndex = data.paths.findIndex(path =>
-          path.points.some(p => Math.sqrt(Math.pow(p.x - coords2.x, 2) + Math.pow(p.y - coords2.y, 2)) < hitRadius)
-        );
-        if (pathIndex !== -1) {
-          newMap.set(key, { ...data, paths: data.paths.filter((_, i) => i !== pathIndex) });
-          return newMap;
-        }
-        return prev;
-      });
-      setTimeout(() => { redrawCanvas(canvas, currentLabelId, target); }, 0);
-    }
-  }, [currentLabelId, annotationMode, redrawCanvas]);
-
-  const handleCanvasMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => {
-    if (!isDrawingRef.current || annotationMode !== 'pen' || !currentLabelId) return;
-    const canvas = target === 'question' ? questionCanvasRef.current : markschemeCanvasRef.current;
-    if (!canvas) return;
-
-    const coords = getCanvasCoords(e, canvas);
-    const path = currentPathRef.current;
-
-    const ctx = canvas.getContext('2d');
-    if (ctx && path.length > 0) {
-      ctx.beginPath();
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 3;
-      ctx.lineCap = 'round';
-      const lastPoint = path[path.length - 1];
-      ctx.moveTo(lastPoint.x, lastPoint.y);
-      ctx.lineTo(coords.x, coords.y);
-      ctx.stroke();
-    }
-
-    path.push(coords);
-  }, [annotationMode, currentLabelId]);
-
-  const handleCanvasTouchMove = useCallback((e: React.TouchEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => {
-    if (!isDrawingRef.current || annotationMode !== 'pen' || !currentLabelId) return;
-    const canvas = target === 'question' ? questionCanvasRef.current : markschemeCanvasRef.current;
-    if (!canvas || e.touches.length === 0) return;
-
-    e.preventDefault();
-    const coords = getTouchCanvasCoords(e.touches[0], canvas);
-    const path = currentPathRef.current;
-
-    const ctx = canvas.getContext('2d');
-    if (ctx && path.length > 0) {
-      ctx.beginPath();
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 3;
-      ctx.lineCap = 'round';
-      const lastPoint = path[path.length - 1];
-      ctx.moveTo(lastPoint.x, lastPoint.y);
-      ctx.lineTo(coords.x, coords.y);
-      ctx.stroke();
-    }
-
-    path.push(coords);
-  }, [annotationMode, currentLabelId]);
-
-  const handleCanvasMouseUp = useCallback((target: 'question' | 'markscheme') => {
-    const path = currentPathRef.current;
-    if (!isDrawingRef.current || !currentLabelId || path.length < 2) {
-      isDrawingRef.current = false;
-      currentPathRef.current = [];
       return;
     }
 
-    const finishedPath = [...path];
-    const key = `${currentLabelId}-${target}`;
-    redoStackRef.current = [];
-    setQuestionDrawings(prev => {
-      const newMap = new Map(prev);
-      const existing = newMap.get(key) || { paths: [], texts: [] };
-      newMap.set(key, {
-        ...existing,
-        paths: [...existing.paths, { points: finishedPath, color: '#ef4444' }]
-      });
-      return newMap;
-    });
+    // A second finger or the resting hand doesn't disturb a stroke. The pen replaces what the hand began.
+    const stroke = strokeRef.current;
+    const strokeCanvas = (stroke?.target === 'markscheme' ? markschemeCanvasRef : questionCanvasRef).current;
+    if (stroke && !isPen && strokeCanvas?.hasPointerCapture(stroke.pointerId)) return;
 
-    isDrawingRef.current = false;
-    currentPathRef.current = [];
+    // Keeps the stroke when it leaves the canvas.
+    e.currentTarget.setPointerCapture(e.pointerId);
+    strokeRef.current = { pointerId: e.pointerId, target, points: [point] };
+    TARGETS.forEach(redraw);
+  }, [currentLabelId, annotationMode, eraseAt, redraw]);
+
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = strokeRef.current;
+    if (!stroke || stroke.pointerId !== e.pointerId) return;
+    if (e.pointerType === 'pen') lastPenRef.current = e.timeStamp;
+
+    const point = getPoint(e);
+    const ctx = e.currentTarget.getContext('2d');
+    if (ctx) drawPath(ctx, [stroke.points[stroke.points.length - 1], point], INK);
+    stroke.points.push(point);
+  }, []);
+
+  const handlePointerUp = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = strokeRef.current;
+    if (!stroke || stroke.pointerId !== e.pointerId) return;
+    strokeRef.current = null;
+    redoStackRef.current = [];
+
+    const key = `${currentLabelId}-${stroke.target}`;
+    const existing = drawingsRef.current.get(key) || { paths: [], texts: [] };
+    drawingsRef.current.set(key, { ...existing, paths: [...existing.paths, { points: stroke.points, color: INK }] });
   }, [currentLabelId]);
 
-  const handleCanvasTouchEnd = useCallback((target: 'question' | 'markscheme') => {
-    handleCanvasMouseUp(target);
-  }, [handleCanvasMouseUp]);
+  const handlePointerCancel = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = strokeRef.current;
+    if (!stroke || stroke.pointerId !== e.pointerId) return;
+    // The system takes a touch back when it was the hand or a gesture. What a pen wrote stays.
+    if (e.pointerType === 'touch') {
+      strokeRef.current = null;
+      redraw(stroke.target);
+    } else {
+      handlePointerUp(e);
+    }
+  }, [handlePointerUp, redraw]);
 
   const handleTextSubmit = useCallback(() => {
     if (!textInputPos || !textInputValue.trim() || !currentLabelId) return;
-    
+
     const key = `${currentLabelId}-${textInputPos.target}`;
+    const existing = drawingsRef.current.get(key) || { paths: [], texts: [] };
     redoStackRef.current = [];
-    setQuestionDrawings(prev => {
-      const newMap = new Map(prev);
-      const existing = newMap.get(key) || { paths: [], texts: [] };
-      newMap.set(key, {
-        ...existing,
-        texts: [...existing.texts, { x: textInputPos.canvasX, y: textInputPos.canvasY, text: textInputValue, color: '#ef4444' }]
-      });
-      return newMap;
+    drawingsRef.current.set(key, {
+      ...existing,
+      texts: [...existing.texts, { x: textInputPos.canvasX, y: textInputPos.canvasY, text: textInputValue, color: INK }]
     });
-    
-    const canvas = textInputPos.target === 'question' ? questionCanvasRef.current : markschemeCanvasRef.current;
-    redrawCanvas(canvas, currentLabelId, textInputPos.target);
-    
+    redraw(textInputPos.target);
+
     setTextInputPos(null);
     setTextInputValue('');
-  }, [textInputPos, textInputValue, currentLabelId, redrawCanvas]);
+  }, [textInputPos, textInputValue, currentLabelId, redraw]);
 
   const clearAnnotations = useCallback(() => {
     if (!currentLabelId) return;
     redoStackRef.current = [];
-    setQuestionDrawings(prev => {
-      const newMap = new Map(prev);
-      newMap.delete(`${currentLabelId}-question`);
-      newMap.delete(`${currentLabelId}-markscheme`);
-      return newMap;
+    TARGETS.forEach((target) => {
+      drawingsRef.current.delete(`${currentLabelId}-${target}`);
+      redraw(target);
     });
-    
-    [questionCanvasRef, markschemeCanvasRef].forEach(ref => {
-      if (ref.current) {
-        const ctx = ref.current.getContext('2d');
-        if (ctx) ctx.clearRect(0, 0, ref.current.width, ref.current.height);
-      }
-    });
-  }, [currentLabelId]);
+  }, [currentLabelId, redraw]);
 
   // Undo last annotation (path or text)
   const undoLastAnnotation = useCallback(() => {
     if (!currentLabelId) return;
-    
-    // Check both question and markscheme, undo from whichever has the most recent
-    const questionKey = `${currentLabelId}-question`;
-    const markschemeKey = `${currentLabelId}-markscheme`;
-    
-    setQuestionDrawings(prev => {
-      const newMap = new Map(prev);
 
-      // Try question first, then markscheme
-      for (const key of [questionKey, markschemeKey]) {
-        const data = newMap.get(key);
-        if (data) {
-          const totalItems = data.paths.length + data.texts.length;
-          if (totalItems > 0) {
-            if (data.texts.length > 0) {
-              const removed = data.texts[data.texts.length - 1];
-              redoStackRef.current.push({ kind: 'text', key, item: removed });
-              newMap.set(key, {
-                ...data,
-                texts: data.texts.slice(0, -1)
-              });
-            } else if (data.paths.length > 0) {
-              const removed = data.paths[data.paths.length - 1];
-              redoStackRef.current.push({ kind: 'path', key, item: removed });
-              newMap.set(key, {
-                ...data,
-                paths: data.paths.slice(0, -1)
-              });
-            }
-            return newMap;
-          }
-        }
+    // Try question first, then markscheme
+    for (const target of TARGETS) {
+      const key = `${currentLabelId}-${target}`;
+      const data = drawingsRef.current.get(key);
+      if (!data || data.texts.length + data.paths.length === 0) continue;
+      if (data.texts.length > 0) {
+        redoStackRef.current.push({ kind: 'text', key, item: data.texts[data.texts.length - 1] });
+        drawingsRef.current.set(key, { ...data, texts: data.texts.slice(0, -1) });
+      } else {
+        redoStackRef.current.push({ kind: 'path', key, item: data.paths[data.paths.length - 1] });
+        drawingsRef.current.set(key, { ...data, paths: data.paths.slice(0, -1) });
       }
-      return prev;
-    });
-    
-    // Redraw canvases
-    setTimeout(() => {
-      redrawCanvas(questionCanvasRef.current, currentLabelId, 'question');
-      redrawCanvas(markschemeCanvasRef.current, currentLabelId, 'markscheme');
-    }, 0);
-  }, [currentLabelId, redrawCanvas]);
+      redraw(target);
+      return;
+    }
+  }, [currentLabelId, redraw]);
 
   // Redo last undone annotation
   const redoLastAnnotation = useCallback(() => {
@@ -359,22 +267,12 @@ export function useAnnotations({ currentLabelId, viewMode, showMarkscheme }: Use
     const entry = redoStackRef.current.pop();
     if (!entry) return;
 
-    setQuestionDrawings(prev => {
-      const newMap = new Map(prev);
-      const existing = newMap.get(entry.key) || { paths: [], texts: [] };
-      if (entry.kind === 'path') {
-        newMap.set(entry.key, { ...existing, paths: [...existing.paths, entry.item] });
-      } else {
-        newMap.set(entry.key, { ...existing, texts: [...existing.texts, entry.item] });
-      }
-      return newMap;
-    });
-
-    setTimeout(() => {
-      redrawCanvas(questionCanvasRef.current, currentLabelId, 'question');
-      redrawCanvas(markschemeCanvasRef.current, currentLabelId, 'markscheme');
-    }, 0);
-  }, [currentLabelId, redrawCanvas]);
+    const existing = drawingsRef.current.get(entry.key) || { paths: [], texts: [] };
+    drawingsRef.current.set(entry.key, entry.kind === 'path'
+      ? { ...existing, paths: [...existing.paths, entry.item] }
+      : { ...existing, texts: [...existing.texts, entry.item] });
+    TARGETS.forEach(redraw);
+  }, [currentLabelId, redraw]);
 
   // Keyboard shortcuts: Ctrl/Cmd+Z = undo, Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z = redo
   useEffect(() => {
@@ -397,57 +295,6 @@ export function useAnnotations({ currentLabelId, viewMode, showMarkscheme }: Use
     return () => window.removeEventListener('keydown', handler);
   }, [currentLabelId, undoLastAnnotation, redoLastAnnotation]);
 
-  // Eraser - remove annotation at click position
-  const handleEraserClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => {
-    if (!currentLabelId || annotationMode !== 'eraser') return;
-    const canvas = target === 'question' ? questionCanvasRef.current : markschemeCanvasRef.current;
-    if (!canvas) return;
-    
-    const coords = getCanvasCoords(e, canvas);
-    const key = `${currentLabelId}-${target}`;
-    const hitRadius = 15; // pixels
-    
-    setQuestionDrawings(prev => {
-      const data = prev.get(key);
-      if (!data) return prev;
-      
-      const newMap = new Map(prev);
-      
-      // Check texts first
-      const textIndex = data.texts.findIndex(t => 
-        Math.abs(t.x - coords.x) < 50 && Math.abs(t.y - coords.y) < 20
-      );
-      if (textIndex !== -1) {
-        newMap.set(key, {
-          ...data,
-          texts: data.texts.filter((_, i) => i !== textIndex)
-        });
-        return newMap;
-      }
-      
-      // Check paths - find if click is near any path point
-      const pathIndex = data.paths.findIndex(path =>
-        path.points.some(p => 
-          Math.sqrt(Math.pow(p.x - coords.x, 2) + Math.pow(p.y - coords.y, 2)) < hitRadius
-        )
-      );
-      if (pathIndex !== -1) {
-        newMap.set(key, {
-          ...data,
-          paths: data.paths.filter((_, i) => i !== pathIndex)
-        });
-        return newMap;
-      }
-      
-      return prev;
-    });
-    
-    // Redraw
-    setTimeout(() => {
-      redrawCanvas(canvas, currentLabelId, target);
-    }, 0);
-  }, [currentLabelId, annotationMode, redrawCanvas]);
-
   return {
     annotationMode,
     setAnnotationMode,
@@ -459,17 +306,14 @@ export function useAnnotations({ currentLabelId, viewMode, showMarkscheme }: Use
     markschemeCanvasRef,
     questionContainerRef,
     markschemeContainerRef,
-    handleCanvasMouseDown,
-    handleCanvasMouseMove,
-    handleCanvasMouseUp,
-    handleCanvasTouchStart,
-    handleCanvasTouchMove,
-    handleCanvasTouchEnd,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    handlePointerCancel,
     handleTextSubmit,
     clearAnnotations,
     resizeCanvases,
     undoLastAnnotation,
-    redoLastAnnotation,
-    handleEraserClick
+    redoLastAnnotation
   };
 }

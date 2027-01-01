@@ -22,14 +22,11 @@ interface QuestionViewerProps {
   markschemeCanvasRef: React.RefObject<HTMLCanvasElement>;
   questionContainerRef: React.RefObject<HTMLDivElement>;
   markschemeContainerRef: React.RefObject<HTMLDivElement>;
-  handleCanvasMouseDown: (e: React.MouseEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => void;
-  handleCanvasMouseMove: (e: React.MouseEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => void;
-  handleCanvasMouseUp: (target: 'question' | 'markscheme') => void;
-  handleCanvasTouchStart: (e: React.TouchEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => void;
-  handleCanvasTouchMove: (e: React.TouchEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => void;
-  handleCanvasTouchEnd: (target: 'question' | 'markscheme') => void;
+  handlePointerDown: (e: React.PointerEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => void;
+  handlePointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => void;
+  handlePointerUp: (e: React.PointerEvent<HTMLCanvasElement>) => void;
+  handlePointerCancel: (e: React.PointerEvent<HTMLCanvasElement>) => void;
   handleTextSubmit: () => void;
-  handleEraserClick: (e: React.MouseEvent<HTMLCanvasElement>, target: 'question' | 'markscheme') => void;
   onImageLoad: () => void;
   onPrevMatch: () => void;
   onNextMatch: () => void;
@@ -61,14 +58,11 @@ export function QuestionViewer({
   markschemeCanvasRef,
   questionContainerRef,
   markschemeContainerRef,
-  handleCanvasMouseDown,
-  handleCanvasMouseMove,
-  handleCanvasMouseUp,
-  handleCanvasTouchStart,
-  handleCanvasTouchMove,
-  handleCanvasTouchEnd,
+  handlePointerDown,
+  handlePointerMove,
+  handlePointerUp,
+  handlePointerCancel,
   handleTextSubmit,
-  handleEraserClick,
   onImageLoad,
   onPrevMatch,
   onNextMatch,
@@ -118,6 +112,54 @@ export function QuestionViewer({
   const handleImageLoad = () => {
     onImageLoad();
     setTimeout(calculateScales, 50);
+  };
+
+  // Every question starts at its top.
+  useEffect(() => {
+    questionContainerRef.current?.scrollTo(0, 0);
+  }, [questionContainerRef, currentMatch.labelId]);
+
+  // One finger scrolls the page, as it does everywhere else. Without this the zoom library takes every finger
+  // for moving the zoomed picture, and nobody gets to the end of a long question on a phone or tablet.
+  useEffect(() => {
+    if (annotationMode !== 'none') return;
+    const listen = (container: HTMLDivElement | null, transformRef: typeof qTransformRef) => {
+      const keepFromLibrary = (e: TouchEvent) => {
+        const scale = transformRef.current?.instance.transformState.scale ?? 1;
+        if (e.touches.length === 1 && scale < 1.01) e.stopPropagation();
+      };
+      const options = { capture: true, passive: true };
+      container?.addEventListener('touchstart', keepFromLibrary, options);
+      container?.addEventListener('touchmove', keepFromLibrary, options);
+      return () => {
+        container?.removeEventListener('touchstart', keepFromLibrary, options);
+        container?.removeEventListener('touchmove', keepFromLibrary, options);
+      };
+    };
+    const stopQuestion = listen(questionContainerRef.current, qTransformRef);
+    const stopMarkscheme = listen(markschemeContainerRef.current, mTransformRef);
+    return () => {
+      stopQuestion();
+      stopMarkscheme();
+    };
+  }, [questionContainerRef, markschemeContainerRef, annotationMode, viewMode, showMarkscheme, isMobile, isChatOpen]);
+
+  // Zoomed in, the library moves the picture, but only within the picture's own frame. The rest of the
+  // finger's way scrolls the page, otherwise the ends of a long question stay out of reach.
+  const panRef = useRef({ fingerY: 0, positionY: 0, rest: 0 });
+  const handlePanningStart = (ref: ReactZoomPanPinchRef, e: TouchEvent | MouseEvent) => {
+    if ('touches' in e) panRef.current = { fingerY: e.touches[0].clientY, positionY: ref.state.positionY, rest: 0 };
+  };
+  const handlePanning = (ref: ReactZoomPanPinchRef, e: TouchEvent | MouseEvent, container: HTMLDivElement | null) => {
+    if (!('touches' in e) || !container) return;
+    const last = panRef.current;
+    const fingerY = e.touches[0].clientY;
+    const { positionY } = ref.state;
+    const rest = last.rest + (fingerY - last.fingerY) - (positionY - last.positionY);
+    // Safari scrolls by whole pixels only. What is left over counts next time, or slow fingers get nowhere.
+    const pixels = Math.trunc(rest);
+    container.scrollTop -= pixels;
+    panRef.current = { fingerY, positionY, rest: rest - pixels };
   };
 
   useEffect(() => {
@@ -232,7 +274,7 @@ export function QuestionViewer({
         mContainer.removeEventListener('wheel', mHandler, { capture: true });
       }
     };
-  }, [questionContainerRef, markschemeContainerRef, showMarkscheme, isMobile, isChatOpen, annotationMode, qMinScale, mMinScale]);
+  }, [questionContainerRef, markschemeContainerRef, viewMode, showMarkscheme, isMobile, isChatOpen, annotationMode, qMinScale, mMinScale]);
 
   const documentBase = useMemo(() => getDocumentBaseFromLabel(currentMatch?.labelId), [currentMatch?.labelId]);
   const paperPdfUrl = documentBase ? assetUrl(qualification, 'papers', `${documentBase}.pdf`, currentMatch?.board) : null;
@@ -641,6 +683,9 @@ export function QuestionViewer({
                   return `translate3d(${newX}px, ${Math.min(y, 0)}px, 0) scale(${scale})`;
                 }}
                 panning={{ disabled: annotationMode !== 'none' }}
+                onPanningStart={handlePanningStart}
+                onPanning={(ref, e) => handlePanning(ref, e, questionContainerRef.current)}
+                alignmentAnimation={{ sizeY: 0 }}
                 wheel={{ step: 0.5, disabled: isMobile || annotationMode !== 'none' }}
                 pinch={{ step: 15, disabled: annotationMode !== 'none' }}
                 doubleClick={{ disabled: true }}
@@ -660,20 +705,10 @@ export function QuestionViewer({
                     />
                     <canvas
                       ref={questionCanvasRef}
-                      onMouseDown={(e) => {
-                        if (annotationMode === 'eraser') {
-                          handleEraserClick(e, 'question');
-                        } else {
-                          handleCanvasMouseDown(e, 'question');
-                        }
-                      }}
-                      onMouseMove={(e) => handleCanvasMouseMove(e, 'question')}
-                      onMouseUp={() => handleCanvasMouseUp('question')}
-                      onMouseLeave={() => handleCanvasMouseUp('question')}
-                      onTouchStart={(e) => handleCanvasTouchStart(e, 'question')}
-                      onTouchMove={(e) => handleCanvasTouchMove(e, 'question')}
-                      onTouchEnd={() => handleCanvasTouchEnd('question')}
-                      onTouchCancel={() => handleCanvasTouchEnd('question')}
+                      onPointerDown={(e) => handlePointerDown(e, 'question')}
+                      onPointerMove={handlePointerMove}
+                      onPointerUp={handlePointerUp}
+                      onPointerCancel={handlePointerCancel}
                       style={{
                         position: 'absolute',
                         top: 0,
@@ -742,6 +777,9 @@ export function QuestionViewer({
                     return `translate3d(${newX}px, ${Math.min(y, 0)}px, 0) scale(${scale})`;
                   }}
                   panning={{ disabled: annotationMode !== 'none' }}
+                  onPanningStart={handlePanningStart}
+                  onPanning={(ref, e) => handlePanning(ref, e, markschemeContainerRef.current)}
+                  alignmentAnimation={{ sizeY: 0 }}
                   wheel={{ step: 0.5, disabled: isMobile || annotationMode !== 'none' }}
                   pinch={{ step: 15, disabled: annotationMode !== 'none' }}
                   doubleClick={{ disabled: true }}
@@ -761,20 +799,10 @@ export function QuestionViewer({
                       />
                       <canvas
                         ref={markschemeCanvasRef}
-                        onMouseDown={(e) => {
-                          if (annotationMode === 'eraser') {
-                            handleEraserClick(e, 'markscheme');
-                          } else {
-                            handleCanvasMouseDown(e, 'markscheme');
-                          }
-                        }}
-                        onMouseMove={(e) => handleCanvasMouseMove(e, 'markscheme')}
-                        onMouseUp={() => handleCanvasMouseUp('markscheme')}
-                        onMouseLeave={() => handleCanvasMouseUp('markscheme')}
-                        onTouchStart={(e) => handleCanvasTouchStart(e, 'markscheme')}
-                        onTouchMove={(e) => handleCanvasTouchMove(e, 'markscheme')}
-                        onTouchEnd={() => handleCanvasTouchEnd('markscheme')}
-                        onTouchCancel={() => handleCanvasTouchEnd('markscheme')}
+                        onPointerDown={(e) => handlePointerDown(e, 'markscheme')}
+                        onPointerMove={handlePointerMove}
+                        onPointerUp={handlePointerUp}
+                        onPointerCancel={handlePointerCancel}
                         style={{
                           position: 'absolute',
                           top: 0,

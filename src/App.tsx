@@ -90,18 +90,15 @@ function App() {
     markschemeCanvasRef,
     questionContainerRef,
     markschemeContainerRef,
-    handleCanvasMouseDown,
-    handleCanvasMouseMove,
-    handleCanvasMouseUp,
-    handleCanvasTouchStart,
-    handleCanvasTouchMove,
-    handleCanvasTouchEnd,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    handlePointerCancel,
     handleTextSubmit,
     clearAnnotations,
     resizeCanvases,
     undoLastAnnotation,
-    redoLastAnnotation,
-    handleEraserClick
+    redoLastAnnotation
   } = useAnnotations({
     currentLabelId: currentMatch?.labelId,
     viewMode,
@@ -623,14 +620,11 @@ function App() {
             markschemeCanvasRef={markschemeCanvasRef}
             questionContainerRef={questionContainerRef}
             markschemeContainerRef={markschemeContainerRef}
-            handleCanvasMouseDown={handleCanvasMouseDown}
-            handleCanvasMouseMove={handleCanvasMouseMove}
-            handleCanvasMouseUp={handleCanvasMouseUp}
-            handleCanvasTouchStart={handleCanvasTouchStart}
-            handleCanvasTouchMove={handleCanvasTouchMove}
-            handleCanvasTouchEnd={handleCanvasTouchEnd}
+            handlePointerDown={handlePointerDown}
+            handlePointerMove={handlePointerMove}
+            handlePointerUp={handlePointerUp}
+            handlePointerCancel={handlePointerCancel}
             handleTextSubmit={handleTextSubmit}
-            handleEraserClick={handleEraserClick}
             onImageLoad={resizeCanvases}
             onPrevMatch={prevMatch}
             onNextMatch={nextMatch}
