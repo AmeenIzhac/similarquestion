@@ -6,6 +6,14 @@ import { assetUrl } from '../utils/assets';
 import { ChatBot } from './ChatBot';
 import { TransformWrapper, TransformComponent, type ReactZoomPanPinchRef } from 'react-zoom-pan-pinch';
 
+// The system's own crosshair takes its colour from what is behind it on some computers and can turn
+// white on the white page. This one is always black with a white edge.
+const PEN_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="25" height="25" viewBox="0 0 25 25">' +
+    '<path d="M12.5 2v21M2 12.5h21" stroke="#fff" stroke-width="4" stroke-linecap="round"/>' +
+    '<path d="M12.5 2v21M2 12.5h21" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>'
+)}") 12 12, crosshair`;
+
 interface QuestionViewerProps {
   qualification: Qualification;
   currentMatch: Match;
@@ -715,7 +723,7 @@ export function QuestionViewer({
                         left: 0,
                         pointerEvents: annotationMode !== 'none' ? 'auto' : 'none',
                         touchAction: annotationMode !== 'none' ? 'none' : 'auto',
-                        cursor: annotationMode === 'pen' ? 'crosshair' : annotationMode === 'text' ? 'text' : annotationMode === 'eraser' ? 'pointer' : 'default',
+                        cursor: annotationMode === 'pen' ? PEN_CURSOR : annotationMode === 'text' ? 'text' : annotationMode === 'eraser' ? 'pointer' : 'default',
                       }}
                     />
                     {textInputPos && textInputPos.target === 'question' && (
@@ -809,7 +817,7 @@ export function QuestionViewer({
                           left: 0,
                           pointerEvents: annotationMode !== 'none' ? 'auto' : 'none',
                           touchAction: annotationMode !== 'none' ? 'none' : 'auto',
-                          cursor: annotationMode === 'pen' ? 'crosshair' : annotationMode === 'text' ? 'text' : annotationMode === 'eraser' ? 'pointer' : 'default',
+                          cursor: annotationMode === 'pen' ? PEN_CURSOR : annotationMode === 'text' ? 'text' : annotationMode === 'eraser' ? 'pointer' : 'default',
                         }}
                       />
                       {textInputPos && textInputPos.target === 'markscheme' && (
